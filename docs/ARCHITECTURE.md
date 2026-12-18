@@ -46,6 +46,45 @@ The public engine type is opaque. This is deliberate: internal reconstruction st
 
 The tested baseline uses 2 ms because the input device can approach roughly 10 ms hardware-report intervals at higher force. A finer logical grid avoids tying nonlinear mapping to raw packet cadence.
 
+### Scheduler guidance: logical ticks are not a polling requirement
+
+A configured logical tick period does **not** mean that a host must keep a
+repeating timer alive for the lifetime of the engine, gesture, or device.
+Doing so can wake an otherwise idle process thousands of times per second,
+even when there is no reconstruction work to perform. This is an integration
+footgun, especially in long-running input daemons where idle CPU use and
+system wakeups matter.
+
+Use `tpsc_engine_needs_ticks()` to decide whether the host needs to schedule
+another tick:
+
+1. After each successful `tpsc_engine_feed()`, check
+   `tpsc_engine_needs_ticks()`. If it is true and no tick is already pending,
+   schedule one for the next logical tick.
+2. When the scheduled callback runs, call `tpsc_engine_tick()` and then check
+   `tpsc_engine_needs_ticks()` again. Schedule the next one-shot callback
+   only while it remains true.
+3. If it becomes false, leave no periodic timer running. A later input report
+   can make work pending and restart scheduling.
+4. Cancel outstanding scheduled callbacks when ending a gesture or otherwise
+   discarding/resetting engine state.
+
+Keep the logical processing interval at `tpsc_engine_tick_us()` while work is
+pending; this guidance changes when the host wakes, not the engine's logical
+time grid. Use monotonic timestamps for feed/tick calls and do not assume the
+host scheduler fires exactly on deadline.
+
+Do not use gesture-active state, device-connected state, or a zero output from
+the most recent tick as substitutes for `tpsc_engine_needs_ticks()`. A zero
+output can occur on a tick that still has future work pending. Conversely,
+once `needs_ticks()` is false, keeping a periodic timer alive provides no
+engine benefit.
+
+The engine does not own a scheduler and does not prescribe a timer API. A
+host may use a one-shot timer, dispatch source, event-loop deadline, or another
+mechanism appropriate to its platform. The important contract is to schedule
+ticks only while the engine reports pending work.
+
 ## Startup branch
 
 The startup branch exists to make deliberate micro-scrolls predictable when raw low-force reports are quantized and occasionally split across axes.

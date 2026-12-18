@@ -6,6 +6,15 @@
 
 A typical integration needs to provide four things around the core:
 
+**Scheduling footgun:** `tick_us` is the engine's logical sampling period,
+not an instruction to run a permanent periodic poll. Use
+`tpsc_engine_needs_ticks()` to arm a one-shot tick after input creates pending
+work, and re-arm after each tick only while work remains. When it returns
+false, leave the host event loop idle until another input report arrives.
+Cancel pending callbacks when the gesture ends or engine state is reset.
+See [Scheduling model](ARCHITECTURE.md#scheduler-guidance-logical-ticks-are-not-a-polling-requirement)
+for the full contract.
+
 ```text
 host input source
     -> timestamped relative motion
